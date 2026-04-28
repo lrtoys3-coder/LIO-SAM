@@ -117,6 +117,7 @@ public:
 
     // publish latest odometry
     nav_msgs::msg::Odometry laserOdometry = imuOdomQueue.back();
+    laserOdometry.child_frame_id = baselinkFrame;
     laserOdometry.pose.pose.position.x = t.transform.translation.x;
     laserOdometry.pose.pose.position.y = t.transform.translation.y;
     laserOdometry.pose.pose.position.z = t.transform.translation.z;
