@@ -74,6 +74,7 @@ public:
     string imuTopic;
     string odomTopic;
     string gpsTopic;
+    string mappingMode;
 
     //Frames
     string lidarFrame;
@@ -86,6 +87,13 @@ public:
     bool useGpsElevation;
     float gpsCovThreshold;
     float poseCovThreshold;
+    float gpsOdomMaxTimeDiff;
+    float gpsOdomToLidarX;
+    float gpsOdomToLidarY;
+    float gpsOdomToLidarZ;
+    float gpsOdomToLidarRollDeg;
+    float gpsOdomToLidarPitchDeg;
+    float gpsOdomToLidarYawDeg;
 
     // Save pcd
     bool savePCD;
@@ -163,6 +171,8 @@ public:
         get_parameter("odomTopic", odomTopic);
         declare_parameter("gpsTopic", "lio_sam/odometry/gps");
         get_parameter("gpsTopic", gpsTopic);
+        declare_parameter("mappingMode", "lio_sam");
+        get_parameter("mappingMode", mappingMode);
 
         declare_parameter("lidarFrame", "laser_data_frame");
         get_parameter("lidarFrame", lidarFrame);
@@ -181,6 +191,20 @@ public:
         get_parameter("gpsCovThreshold", gpsCovThreshold);
         declare_parameter("poseCovThreshold", 25.0);
         get_parameter("poseCovThreshold", poseCovThreshold);
+        declare_parameter("gpsOdomMaxTimeDiff", 0.2);
+        get_parameter("gpsOdomMaxTimeDiff", gpsOdomMaxTimeDiff);
+        declare_parameter("gpsOdomToLidarX", 0.0);
+        get_parameter("gpsOdomToLidarX", gpsOdomToLidarX);
+        declare_parameter("gpsOdomToLidarY", 0.0);
+        get_parameter("gpsOdomToLidarY", gpsOdomToLidarY);
+        declare_parameter("gpsOdomToLidarZ", 0.0);
+        get_parameter("gpsOdomToLidarZ", gpsOdomToLidarZ);
+        declare_parameter("gpsOdomToLidarRollDeg", 0.0);
+        get_parameter("gpsOdomToLidarRollDeg", gpsOdomToLidarRollDeg);
+        declare_parameter("gpsOdomToLidarPitchDeg", 0.0);
+        get_parameter("gpsOdomToLidarPitchDeg", gpsOdomToLidarPitchDeg);
+        declare_parameter("gpsOdomToLidarYawDeg", 0.0);
+        get_parameter("gpsOdomToLidarYawDeg", gpsOdomToLidarYawDeg);
 
         declare_parameter("savePCD", false);
         get_parameter("savePCD", savePCD);

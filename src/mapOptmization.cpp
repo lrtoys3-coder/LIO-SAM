@@ -163,9 +163,29 @@ public:
   Eigen::Affine3f incrementalOdometryAffineBack;
 
   std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+  bool gpsOdomOnlyMode = false;
+  Eigen::Affine3f gpsOdomToLidarAffine = Eigen::Affine3f::Identity();
 
   mapOptimization(const rclcpp::NodeOptions &options)
       : ParamServer("lio_sam_mapOptimization", options) {
+    gpsOdomToLidarAffine = pcl::getTransformation(
+        gpsOdomToLidarX,
+        gpsOdomToLidarY,
+        gpsOdomToLidarZ,
+        gpsOdomToLidarRollDeg * M_PI / 180.0,
+        gpsOdomToLidarPitchDeg * M_PI / 180.0,
+        gpsOdomToLidarYawDeg * M_PI / 180.0);
+
+    gpsOdomOnlyMode = (mappingMode == "gps_odom_only");
+    if (gpsOdomOnlyMode) {
+      loopClosureEnableFlag = false;
+      RCLCPP_WARN(get_logger(),
+                  "Mapping mode is gps_odom_only: scan-to-map optimization, "
+                  "GTSAM odom/GPS factors, and loop closure are bypassed. "
+                  "Using %s as full 6DoF odometry.",
+                  gpsTopic.c_str());
+    }
+
     ISAM2Params parameters;
     parameters.relinearizeThreshold = 0.1;
     parameters.relinearizeSkip = 1;
@@ -189,10 +209,12 @@ public:
     subGPS = create_subscription<nav_msgs::msg::Odometry>(
         gpsTopic, 200,
         std::bind(&mapOptimization::gpsHandler, this, std::placeholders::_1));
-    subLoop = create_subscription<std_msgs::msg::Float64MultiArray>(
-        "lio_loop/loop_closure_detection", qos,
-        std::bind(&mapOptimization::loopInfoHandler, this,
-                  std::placeholders::_1));
+    if (!gpsOdomOnlyMode) {
+      subLoop = create_subscription<std_msgs::msg::Float64MultiArray>(
+          "lio_loop/loop_closure_detection", qos,
+          std::bind(&mapOptimization::loopInfoHandler, this,
+                    std::placeholders::_1));
+    }
 
     auto saveMapService =
         [this](const std::shared_ptr<rmw_request_id_t> request_header,
@@ -373,6 +395,25 @@ public:
     if (timeLaserInfoCur - timeLastProcessing >= mappingProcessInterval) {
       timeLastProcessing = timeLaserInfoCur;
 
+      if (gpsOdomOnlyMode) {
+        incrementalOdometryAffineFront = trans2Affine3f(transformTobeMapped);
+        if (!updateGpsOdomPoseForCurrentCloud()) {
+          return;
+        }
+        incrementalOdometryAffineBack = trans2Affine3f(transformTobeMapped);
+
+        downsampleCurrentScan();
+
+        if (saveKeyFramesGpsOdomOnly()) {
+          extractSurroundingKeyFrames();
+        }
+
+        publishOdometry();
+
+        publishFrames();
+        return;
+      }
+
       updateInitialGuess();
 
       extractSurroundingKeyFrames();
@@ -393,6 +434,89 @@ public:
 
   void gpsHandler(const nav_msgs::msg::Odometry::SharedPtr gpsMsg) {
     gpsQueue.push_back(*gpsMsg);
+    while (gpsQueue.size() > 2000) {
+      gpsQueue.pop_front();
+    }
+  }
+
+  bool updateGpsOdomPoseForCurrentCloud() {
+    if (gpsQueue.empty()) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                           "GPS-only mapping is waiting for odometry on %s",
+                           gpsTopic.c_str());
+      return false;
+    }
+
+    while (gpsQueue.size() > 1 &&
+           stamp2Sec(gpsQueue[1].header.stamp) < timeLaserInfoCur - gpsOdomMaxTimeDiff) {
+      gpsQueue.pop_front();
+    }
+
+    int bestIndex = -1;
+    double bestTimeDiff = std::numeric_limits<double>::max();
+    for (int i = 0; i < static_cast<int>(gpsQueue.size()); ++i) {
+      const double timeDiff =
+          std::abs(stamp2Sec(gpsQueue[i].header.stamp) - timeLaserInfoCur);
+      if (timeDiff < bestTimeDiff) {
+        bestTimeDiff = timeDiff;
+        bestIndex = i;
+      }
+      if (stamp2Sec(gpsQueue[i].header.stamp) > timeLaserInfoCur + gpsOdomMaxTimeDiff) {
+        break;
+      }
+    }
+
+    if (bestIndex < 0 || bestTimeDiff > gpsOdomMaxTimeDiff) {
+      RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 2000,
+          "GPS-only mapping dropped cloud: nearest odometry time diff %.3f s exceeds %.3f s",
+          bestTimeDiff, gpsOdomMaxTimeDiff);
+      return false;
+    }
+
+    const auto& gpsOdom = gpsQueue[bestIndex];
+    const auto& pose = gpsOdom.pose.pose;
+    tf2::Quaternion q(
+        pose.orientation.x,
+        pose.orientation.y,
+        pose.orientation.z,
+        pose.orientation.w);
+    if (q.length2() < 1e-6) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                           "GPS-only mapping dropped odometry with invalid orientation");
+      return false;
+    }
+    q.normalize();
+
+    double roll = 0.0;
+    double pitch = 0.0;
+    double yaw = 0.0;
+    tf2::Matrix3x3(q).getRPY(roll, pitch, yaw);
+
+    const Eigen::Affine3f gpsOdomPose = pcl::getTransformation(
+        static_cast<float>(pose.position.x),
+        static_cast<float>(pose.position.y),
+        static_cast<float>(pose.position.z),
+        static_cast<float>(roll),
+        static_cast<float>(pitch),
+        static_cast<float>(yaw));
+    const Eigen::Affine3f lidarPose = gpsOdomPose * gpsOdomToLidarAffine;
+
+    pcl::getTranslationAndEulerAngles(
+        lidarPose,
+        transformTobeMapped[3],
+        transformTobeMapped[4],
+        transformTobeMapped[5],
+        transformTobeMapped[0],
+        transformTobeMapped[1],
+        transformTobeMapped[2]);
+
+    while (gpsQueue.size() > 1 &&
+           stamp2Sec(gpsQueue.front().header.stamp) < timeLaserInfoCur - gpsOdomMaxTimeDiff) {
+      gpsQueue.pop_front();
+    }
+
+    return true;
   }
 
   void pointAssociateToMap(PointType const *const pi, PointType *const po) {
@@ -1747,6 +1871,43 @@ public:
 
     // save path for visualization
     updatePath(thisPose6D);
+  }
+
+  bool saveKeyFramesGpsOdomOnly() {
+    if (saveFrame() == false)
+      return false;
+
+    PointType thisPose3D;
+    PointTypePose thisPose6D;
+
+    thisPose3D.x = transformTobeMapped[3];
+    thisPose3D.y = transformTobeMapped[4];
+    thisPose3D.z = transformTobeMapped[5];
+    thisPose3D.intensity = cloudKeyPoses3D->size();
+    cloudKeyPoses3D->push_back(thisPose3D);
+
+    thisPose6D.x = thisPose3D.x;
+    thisPose6D.y = thisPose3D.y;
+    thisPose6D.z = thisPose3D.z;
+    thisPose6D.intensity = thisPose3D.intensity;
+    thisPose6D.roll = transformTobeMapped[0];
+    thisPose6D.pitch = transformTobeMapped[1];
+    thisPose6D.yaw = transformTobeMapped[2];
+    thisPose6D.time = timeLaserInfoCur;
+    cloudKeyPoses6D->push_back(thisPose6D);
+
+    pcl::PointCloud<PointType>::Ptr thisCornerKeyFrame(
+        new pcl::PointCloud<PointType>());
+    pcl::PointCloud<PointType>::Ptr thisSurfKeyFrame(
+        new pcl::PointCloud<PointType>());
+    pcl::copyPointCloud(*laserCloudCornerLastDS, *thisCornerKeyFrame);
+    pcl::copyPointCloud(*laserCloudSurfLastDS, *thisSurfKeyFrame);
+
+    cornerCloudKeyFrames.push_back(thisCornerKeyFrame);
+    surfCloudKeyFrames.push_back(thisSurfKeyFrame);
+
+    updatePath(thisPose6D);
+    return true;
   }
 
   void correctPoses() {

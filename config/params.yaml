@@ -7,12 +7,16 @@
     # imuTopic: "/imu_correct"                        # IMU data
     odomTopic: "odometry/imu"                    # IMU pre-preintegration odometry, same frequency as IMU
     # gpsTopic: "odometry/gpsz"
-    gpsTopic: "odometry/gps"                    # GPS odometry topic from navsat, see module_navsat.launch file
+    gpsTopic: "/odometry/gps_enu"               # GPS/INS full 6DoF odometry used by gps_odom_only mode
+    # mappingMode:
+    #   "lio_sam"        - original LIO-SAM scan-to-map + GTSAM factors
+    #   "gps_odom_only"  - use gpsTopic as full 6DoF odometry and only build feature map
+    mappingMode: "gps_odom_only"
 
     # Frames
     lidarFrame: "lidar_link_top"
     baselinkFrame: "base_link"
-    odometryFrame: "odom"
+    odometryFrame: "gps_enu"
     mapFrame: "map"
 
     # GPS Settings
@@ -22,6 +26,16 @@
     # poseCovThreshold: 0.000001
     gpsCovThreshold: 2.0                         # m^2, threshold for using GPS data
     poseCovThreshold: 2.0              # temporarily disable GPS factors until pure LIO is stable
+    gpsOdomMaxTimeDiff: 0.2                      # seconds, max time offset for gps_odom_only pose lookup
+    # gps_odom_only extrinsic: T_gps_odom_lidar.
+    # /odometry/gps_enu.pose is rear-axle-center pose, so fill rear axle center -> lidar_link_top here.
+    # If your calibration is lidar -> rear axle center, invert it before filling these values.
+    gpsOdomToLidarX: 6.8968
+    gpsOdomToLidarY: -1.202
+    gpsOdomToLidarZ: -0.6773
+    gpsOdomToLidarRollDeg: 0.0
+    gpsOdomToLidarPitchDeg: 0.0
+    gpsOdomToLidarYawDeg: 0.0
 
     # Export settings
     savePCD: true                               # https://github.com/TixiaoShan/LIO-SAM/issues/3
@@ -90,7 +104,7 @@
     # (when loop closure disabled)
 
     # Loop closure
-    loopClosureEnableFlag: true
+    loopClosureEnableFlag: false
     loopClosureFrequency: 1.0                     # Hz, regulate loop closure constraint add frequency
     surroundingKeyframeSize: 50                   # submap size (when loop closure enabled)
     historyKeyframeSearchRadius: 15.0             # meters, key frame that is within n meters from
