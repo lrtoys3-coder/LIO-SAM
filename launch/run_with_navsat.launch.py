@@ -31,11 +31,11 @@ def generate_launch_description():
             description='ROS 2 parameters file for robot_localization navsat_transform_node.'),
         DeclareLaunchArgument(
             'imu_topic',
-            default_value='/imu_correct',
+            default_value='/sensing/imu/tamagawa/imu_raw',
             description='IMU topic used by navsat_transform_node. Match params.yaml imuTopic.'),
         DeclareLaunchArgument(
             'gps_fix_topic',
-            default_value='/gps/fix',
+            default_value='/sensing/gnss/ublox/nav_sat_fix',
             description='Input sensor_msgs/NavSatFix topic.'),
         DeclareLaunchArgument(
             'odom_topic',
@@ -75,7 +75,6 @@ def generate_launch_description():
         Node(
             package='lio_sam',
             executable='lio_sam_imuPreintegration',
-            name='lio_sam_imuPreintegration',
             parameters=[parameter_file],
             output='screen'),
         Node(

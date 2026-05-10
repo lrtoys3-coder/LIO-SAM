@@ -2,35 +2,39 @@
   ros__parameters:
     use_sim_time: true
     # Topics
-    pointCloudTopic: "/points_raw"                   # Point cloud data
-    imuTopic: "/imu_correct"                        # IMU data
+    pointCloudTopic: "/lio_sam/points"                   # LIO-SAM-compatible bridged point cloud
+    imuTopic: "/sensing/imu/tamagawa/imu_raw"
+    # imuTopic: "/imu_correct"                        # IMU data
     odomTopic: "odometry/imu"                    # IMU pre-preintegration odometry, same frequency as IMU
-    gpsTopic: "odometry/gpsz"                    # GPS odometry topic from navsat, see module_navsat.launch file
+    # gpsTopic: "odometry/gpsz"
+    gpsTopic: "odometry/gps"                    # GPS odometry topic from navsat, see module_navsat.launch file
 
     # Frames
-    lidarFrame: "base_link"
+    lidarFrame: "lidar_link_top"
     baselinkFrame: "base_link"
     odometryFrame: "odom"
     mapFrame: "map"
 
     # GPS Settings
-    useImuHeadingInitialization: true           # if using GPS data, set to "true"
-    useGpsElevation: false                       # if GPS elevation is bad, set to "false"
+    useImuHeadingInitialization: false          # raw IMU orientation is identity in this bag; do not initialize yaw from it
+    useGpsElevation: true                       # if GPS elevation is bad, set to "false"
+    # gpsCovThreshold: 200.0
+    # poseCovThreshold: 0.000001
     gpsCovThreshold: 2.0                         # m^2, threshold for using GPS data
-    poseCovThreshold: 1.0                        # m^2, lower value makes GPS corrections easier to observe
+    poseCovThreshold: 2.0              # temporarily disable GPS factors until pure LIO is stable
 
     # Export settings
-    savePCD: false                               # https://github.com/TixiaoShan/LIO-SAM/issues/3
-    savePCDDirectory: "/Downloads/LOAM/"         # in your home folder, starts and ends with "/". Warning: the code deletes "LOAM" folder then recreates it. See "mapOptimization" for implementation
+    savePCD: true                               # https://github.com/TixiaoShan/LIO-SAM/issues/3
+    savePCDDirectory: "/Downloads/LIO_SAM_PCD/"         # in your home folder, starts and ends with "/". Warning: the code deletes "LOAM" folder then recreates it. See "mapOptimization" for implementation
 
     # Sensor Settings
     sensor: velodyne                              # lidar sensor type, either 'velodyne', 'ouster' or 'livox'
-    N_SCAN: 16                                   # number of lidar channels (i.e., Velodyne/Ouster: 16, 32, 64, 128, Livox Horizon: 6)
-    Horizon_SCAN: 1800                           # lidar horizontal resolution (Velodyne:1800, Ouster:512,1024,2048, Livox Horizon: 4000)
-    downsampleRate: 1                            # default: 1. Downsample your data if too many
+    N_SCAN: 80                                   # number of lidar channels (RoboSense RSP80 top lidar)
+    Horizon_SCAN: 1800                            # RSP80 top lidar is about 900 columns per scan in this bag
+    downsampleRate: 1                            # reduce RSP80 scan rows to keep mapping near real time
     # points. i.e., 16 = 64 / 4, 16 = 16 / 1
-    lidarMinRange: 1.0                           # default: 1.0, minimum lidar range to be used
-    lidarMaxRange: 1000.0                        # default: 1000.0, maximum lidar range to be used
+    lidarMinRange: 5.0                           # default: 1.0, minimum lidar range to be used
+    lidarMaxRange: 200.0                         # keep far sparse points from dominating scan matching
 
     # IMU Settings
     imuAccNoise: 3.9939570888238808e-03
@@ -40,14 +44,24 @@
 
     imuGravity: 9.80511
     imuRPYWeight: 0.01
+    useImuOrientation: false                    # 6-axis IMU: ignore message orientation and estimate roll/pitch from accelerometer
 
-    extrinsicTrans:  [ 0.0,  0.0,  0.0 ]
-    extrinsicRot:    [1.0,  0.0,  0.0,
+
+    # extrinsicTrans:  [ -1.220,  0.0,  -1.214 ]
+    # extrinsicTrans:  [ 5.6632,  0.0,  1.4111 ]
+    extrinsicTrans:  [-6.8968,  1.202,  0.6773]   # IMU 到 LiDAR 的平移向量
+    # extrinsicRot:    [ 0.0,  -1.0,  0.0,         # IMU 到 LiDAR 的旋转外参
+    #                     1.0,  0.0,  0.0,
+    #                      0.0,  0.0,  1.0 ]
+    # extrinsicRPY:    [0.0,  -1.0,  0.0,
+    #                   1.0,  0.0,  0.0,
+    #                   0.0,  0.0,  1.0 ]
+    extrinsicRot:    [ 1.0,  0.0,  0.0,
                        0.0,  1.0,  0.0,
                        0.0,  0.0,  1.0 ]
-    extrinsicRPY: [ 1.0,  0.0,  0.0,
-                    0.0,  1.0,  0.0,
-                    0.0,  0.0,  1.0 ]
+    extrinsicRPY:    [ 1.0,  0.0,  0.0,
+                        0.0,  1.0,  0.0,
+                        0.0,  0.0,  1.0 ]
 
     # LOAM feature threshold
     edgeThreshold: 1.0
@@ -56,7 +70,7 @@
     surfFeatureMinValidNum: 100
 
     # voxel filter paprams
-    odometrySurfLeafSize: 0.4                     # default: 0.4 - outdoor, 0.2 - indoor
+    odometrySurfLeafSize: 0.4                     # RSP80 point cloud is dense; reduce backend load
     mappingCornerLeafSize: 0.2                    # default: 0.2 - outdoor, 0.1 - indoor
     mappingSurfLeafSize: 0.4                      # default: 0.4 - outdoor, 0.2 - indoor
 
@@ -65,14 +79,14 @@
     rotation_tollerance: 1000.0                   # radians
 
     # CPU Params
-    numberOfCores: 4                              # number of cores for mapping optimization
-    mappingProcessInterval: 0.15                  # seconds, regulate mapping frequency
+    numberOfCores: 8                              # number of cores for mapping optimization
+    mappingProcessInterval: 0.2                  # seconds, regulate mapping frequency
 
     # Surrounding map
     surroundingkeyframeAddingDistThreshold: 1.0   # meters, regulate keyframe adding threshold
     surroundingkeyframeAddingAngleThreshold: 0.2  # radians, regulate keyframe adding threshold
     surroundingKeyframeDensity: 2.0               # meters, downsample surrounding keyframe poses   
-    surroundingKeyframeSearchRadius: 50.0         # meters, within n meters scan-to-map optimization
+    surroundingKeyframeSearchRadius: 30.0         # meters, within n meters scan-to-map optimization
     # (when loop closure disabled)
 
     # Loop closure
@@ -88,6 +102,6 @@
     historyKeyframeFitnessScore: 0.3              # icp threshold, the smaller the better alignment
 
     # Visualization
-    globalMapVisualizationSearchRadius: 1000.0    # meters, global map visualization radius
+    globalMapVisualizationSearchRadius: 1000.0     # meters, global map visualization radius
     globalMapVisualizationPoseDensity: 10.0       # meters, global map visualization keyframe density
     globalMapVisualizationLeafSize: 1.0           # meters, global map visualization cloud density

@@ -106,6 +106,7 @@ public:
     float imuGyrBiasN;
     float imuGravity;
     float imuRPYWeight;
+    bool useImuOrientation;
     vector<double> extRotV;
     vector<double> extRPYV;
     vector<double> extTransV;
@@ -232,6 +233,8 @@ public:
         get_parameter("imuGravity", imuGravity);
         declare_parameter("imuRPYWeight", 0.01);
         get_parameter("imuRPYWeight", imuRPYWeight);
+        declare_parameter("useImuOrientation", true);
+        get_parameter("useImuOrientation", useImuOrientation);
 
         double ida[] = { 1.0,  0.0,  0.0,
                          0.0,  1.0,  0.0,
@@ -326,18 +329,48 @@ public:
         imu_out.angular_velocity.x = gyr.x();
         imu_out.angular_velocity.y = gyr.y();
         imu_out.angular_velocity.z = gyr.z();
-        // rotate roll pitch yaw
-        Eigen::Quaterniond q_from(imu_in.orientation.w, imu_in.orientation.x, imu_in.orientation.y, imu_in.orientation.z);
-        Eigen::Quaterniond q_final = q_from * extQRPY;
-        imu_out.orientation.x = q_final.x();
-        imu_out.orientation.y = q_final.y();
-        imu_out.orientation.z = q_final.z();
-        imu_out.orientation.w = q_final.w();
+        double orientation_norm = std::sqrt(
+            imu_in.orientation.x * imu_in.orientation.x +
+            imu_in.orientation.y * imu_in.orientation.y +
+            imu_in.orientation.z * imu_in.orientation.z +
+            imu_in.orientation.w * imu_in.orientation.w);
+        bool orientation_valid =
+            useImuOrientation &&
+            imu_in.orientation_covariance[0] >= 0 &&
+            std::isfinite(orientation_norm) &&
+            orientation_norm >= 0.1;
 
-        if (sqrt(q_final.x()*q_final.x() + q_final.y()*q_final.y() + q_final.z()*q_final.z() + q_final.w()*q_final.w()) < 0.1)
+        if (orientation_valid)
         {
-            RCLCPP_ERROR(get_logger(), "Invalid quaternion, please use a 9-axis IMU!");
-            rclcpp::shutdown();
+            // rotate roll pitch yaw
+            Eigen::Quaterniond q_from(imu_in.orientation.w, imu_in.orientation.x, imu_in.orientation.y, imu_in.orientation.z);
+            q_from.normalize();
+            Eigen::Quaterniond q_final = q_from * extQRPY;
+            q_final.normalize();
+            imu_out.orientation.x = q_final.x();
+            imu_out.orientation.y = q_final.y();
+            imu_out.orientation.z = q_final.z();
+            imu_out.orientation.w = q_final.w();
+        }
+        else
+        {
+            double acc_norm = acc.norm();
+            if (!std::isfinite(acc_norm) || acc_norm < 0.1)
+            {
+                RCLCPP_ERROR(get_logger(), "Invalid IMU orientation and acceleration; cannot estimate roll/pitch for 6-axis IMU.");
+                rclcpp::shutdown();
+                return imu_out;
+            }
+
+            double roll = std::atan2(acc.y(), acc.z());
+            double pitch = std::atan2(-acc.x(), std::sqrt(acc.y() * acc.y() + acc.z() * acc.z()));
+            tf2::Quaternion q_acc;
+            q_acc.setRPY(roll, pitch, 0.0);
+            q_acc.normalize();
+            imu_out.orientation.x = q_acc.x();
+            imu_out.orientation.y = q_acc.y();
+            imu_out.orientation.z = q_acc.z();
+            imu_out.orientation.w = q_acc.w();
         }
 
         return imu_out;
@@ -428,7 +461,7 @@ auto qos = rclcpp::QoS(
 rmw_qos_profile_t qos_profile_imu{
     RMW_QOS_POLICY_HISTORY_KEEP_LAST,
     2000,
-    RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT,
+    RMW_QOS_POLICY_RELIABILITY_RELIABLE,
     RMW_QOS_POLICY_DURABILITY_VOLATILE,
     RMW_QOS_DEADLINE_DEFAULT,
     RMW_QOS_LIFESPAN_DEFAULT,
@@ -447,7 +480,7 @@ auto qos_imu = rclcpp::QoS(
 rmw_qos_profile_t qos_profile_lidar{
     RMW_QOS_POLICY_HISTORY_KEEP_LAST,
     5,
-    RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT,
+    RMW_QOS_POLICY_RELIABILITY_RELIABLE,
     RMW_QOS_POLICY_DURABILITY_VOLATILE,
     RMW_QOS_DEADLINE_DEFAULT,
     RMW_QOS_LIFESPAN_DEFAULT,
