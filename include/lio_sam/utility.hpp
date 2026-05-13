@@ -74,12 +74,15 @@ public:
     string imuTopic;
     string odomTopic;
     string gpsTopic;
+    string gpsOdomOnlyTopic;
     string mappingMode;
 
     //Frames
     string lidarFrame;
     string baselinkFrame;
     string odometryFrame;
+    string lioSamOdometryFrame;
+    string gpsOdomOnlyOdometryFrame;
     string mapFrame;
 
     // GPS Settings
@@ -171,6 +174,8 @@ public:
         get_parameter("odomTopic", odomTopic);
         declare_parameter("gpsTopic", "lio_sam/odometry/gps");
         get_parameter("gpsTopic", gpsTopic);
+        declare_parameter("gpsOdomOnlyTopic", "/odometry/gps_enu");
+        get_parameter("gpsOdomOnlyTopic", gpsOdomOnlyTopic);
         declare_parameter("mappingMode", "lio_sam");
         get_parameter("mappingMode", mappingMode);
 
@@ -180,8 +185,19 @@ public:
         get_parameter("baselinkFrame", baselinkFrame);
         declare_parameter("odometryFrame", "odom");
         get_parameter("odometryFrame", odometryFrame);
+        declare_parameter("lioSamOdometryFrame", "odom");
+        get_parameter("lioSamOdometryFrame", lioSamOdometryFrame);
+        declare_parameter("gpsOdomOnlyOdometryFrame", "gps_enu");
+        get_parameter("gpsOdomOnlyOdometryFrame", gpsOdomOnlyOdometryFrame);
         declare_parameter("mapFrame", "map");
         get_parameter("mapFrame", mapFrame);
+
+        if (mappingMode == "gps_odom_only") {
+            odometryFrame = gpsOdomOnlyOdometryFrame;
+            gpsTopic = gpsOdomOnlyTopic;
+        } else {
+            odometryFrame = lioSamOdometryFrame;
+        }
 
         declare_parameter("useImuHeadingInitialization", false);
         get_parameter("useImuHeadingInitialization", useImuHeadingInitialization);

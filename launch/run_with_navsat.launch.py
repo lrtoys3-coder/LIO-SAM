@@ -43,7 +43,7 @@ def generate_launch_description():
             description='LIO-SAM fused IMU odometry topic used by navsat_transform_node.'),
         DeclareLaunchArgument(
             'gps_odom_topic',
-            default_value='odometry/gpsz',
+            default_value='/odometry/gps',
             description='Output nav_msgs/Odometry topic consumed by LIO-SAM GPS factor.'),
 
         Node(

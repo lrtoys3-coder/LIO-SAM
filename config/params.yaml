@@ -3,20 +3,22 @@
     use_sim_time: true
     # Topics
     pointCloudTopic: "/lio_sam/points"                   # LIO-SAM-compatible bridged point cloud
-    imuTopic: "/sensing/imu/tamagawa/imu_raw"
-    # imuTopic: "/imu_correct"                        # IMU data
+    # imuTopic: "/sensing/imu/tamagawa/imu_raw"
+    imuTopic: "/imu_correct"                        # IMU data
     odomTopic: "odometry/imu"                    # IMU pre-preintegration odometry, same frequency as IMU
-    # gpsTopic: "odometry/gpsz"
-    gpsTopic: "/odometry/gps_enu"               # GPS/INS full 6DoF odometry used by gps_odom_only mode
+    gpsTopic: "/odometry/gps"                    # original LIO-SAM GPS factor input in lioSamOdometryFrame
+    gpsOdomOnlyTopic: "/odometry/gps_enu"        # GPS/INS full 6DoF odometry used by gps_odom_only mode
     # mappingMode:
     #   "lio_sam"        - original LIO-SAM scan-to-map + GTSAM factors
-    #   "gps_odom_only"  - use gpsTopic as full 6DoF odometry and only build feature map
-    mappingMode: "gps_odom_only"
-
+    #   "gps_odom_only"  - use gpsOdomOnlyTopic as full 6DoF odometry and only build feature map
+    # mappingMode: "gps_odom_only"
+    mappingMode: "lio_sam"
     # Frames
     lidarFrame: "lidar_link_top"
     baselinkFrame: "base_link"
-    odometryFrame: "gps_enu"
+    odometryFrame: "odom"                        # legacy fallback; effective frame is selected by mappingMode below
+    lioSamOdometryFrame: "odom"
+    gpsOdomOnlyOdometryFrame: "gps_enu"
     mapFrame: "map"
 
     # GPS Settings
@@ -24,15 +26,15 @@
     useGpsElevation: true                       # if GPS elevation is bad, set to "false"
     # gpsCovThreshold: 200.0
     # poseCovThreshold: 0.000001
-    gpsCovThreshold: 2.0                         # m^2, threshold for using GPS data
-    poseCovThreshold: 2.0              # temporarily disable GPS factors until pure LIO is stable
+    gpsCovThreshold: 5.0                         # m^2, threshold for using GPS data
+    poseCovThreshold: 0.1              # temporarily disable GPS factors until pure LIO is stable
     gpsOdomMaxTimeDiff: 0.2                      # seconds, max time offset for gps_odom_only pose lookup
     # gps_odom_only extrinsic: T_gps_odom_lidar.
     # /odometry/gps_enu.pose is rear-axle-center pose, so fill rear axle center -> lidar_link_top here.
     # If your calibration is lidar -> rear axle center, invert it before filling these values.
-    gpsOdomToLidarX: 6.8968
-    gpsOdomToLidarY: -1.202
-    gpsOdomToLidarZ: -0.6773
+    gpsOdomToLidarX: 5.6632
+    gpsOdomToLidarY: 0.0
+    gpsOdomToLidarZ: 1.4111
     gpsOdomToLidarRollDeg: 0.0
     gpsOdomToLidarPitchDeg: 0.0
     gpsOdomToLidarYawDeg: 0.0
@@ -58,11 +60,11 @@
 
     imuGravity: 9.80511
     imuRPYWeight: 0.01
-    useImuOrientation: false                    # 6-axis IMU: ignore message orientation and estimate roll/pitch from accelerometer
+    useImuOrientation: true                    # 6-axis IMU: ignore message orientation and estimate roll/pitch from accelerometer
 
 
     # extrinsicTrans:  [ -1.220,  0.0,  -1.214 ]
-    # extrinsicTrans:  [ 5.6632,  0.0,  1.4111 ]
+    # extrinsicTrans:  [ -5.6632,  0.0,  -1.4111 ]   # 组合导航定位后轴中心 到 LiDAR 的平移向量
     extrinsicTrans:  [-6.8968,  1.202,  0.6773]   # IMU 到 LiDAR 的平移向量
     # extrinsicRot:    [ 0.0,  -1.0,  0.0,         # IMU 到 LiDAR 的旋转外参
     #                     1.0,  0.0,  0.0,
@@ -90,7 +92,8 @@
 
     # robot motion constraint (in case you are using a 2D robot)
     z_tollerance: 1000.0                          # meters
-    rotation_tollerance: 1000.0                   # radians
+    # rotation_tollerance: 1000.0                   # radians
+    rotation_tollerance: 0.2                  # radians
 
     # CPU Params
     numberOfCores: 8                              # number of cores for mapping optimization
