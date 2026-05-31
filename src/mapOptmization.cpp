@@ -72,6 +72,8 @@ public:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubRecentKeyFrame;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr
       pubCloudRegisteredRaw;
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr
+      pubScan2MapMetrics;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr
       pubLoopConstraintEdge;
 
@@ -148,6 +150,33 @@ public:
   int laserCloudSurfFromMapDSNum = 0;
   int laserCloudCornerLastDSNum = 0;
   int laserCloudSurfLastDSNum = 0;
+
+  struct Scan2MapMetrics {
+    bool attempted = false;
+    bool enoughFeatures = false;
+    bool converged = false;
+    bool degenerate = false;
+    int iterations = 0;
+    int coeffCount = 0;
+    int cornerCoeffCount = 0;
+    int surfCoeffCount = 0;
+    double residualMeanAbs = 0.0;
+    double residualRms = 0.0;
+    double residualMaxAbs = 0.0;
+    double deltaRDeg = 0.0;
+    double deltaTCm = 0.0;
+    double poseDeltaRDeg = 0.0;
+    double poseDeltaTM = 0.0;
+    double eigMin = 0.0;
+    double eigMax = 0.0;
+    double eigCondition = 0.0;
+    int scanCornerDS = 0;
+    int scanSurfDS = 0;
+    int mapCornerDS = 0;
+    int mapSurfDS = 0;
+  } scan2MapMetrics;
+
+  float scan2MapInitialTransform[6] = {0, 0, 0, 0, 0, 0};
 
   bool aLoopIsClosed = false;
   map<int, int> loopIndexContainer; // from new to old
@@ -312,6 +341,8 @@ public:
         "lio_sam/mapping/cloud_registered", 1);
     pubCloudRegisteredRaw = create_publisher<sensor_msgs::msg::PointCloud2>(
         "lio_sam/mapping/cloud_registered_raw", 1);
+    pubScan2MapMetrics = create_publisher<std_msgs::msg::Float64MultiArray>(
+        "lio_sam/mapping/scan2map_metrics", 10);
 
     downSizeFilterCorner.setLeafSize(
         mappingCornerLeafSize, mappingCornerLeafSize, mappingCornerLeafSize);
@@ -414,7 +445,9 @@ public:
         return;
       }
 
-      updateInitialGuess();
+      if (!updateInitialGuess()) {
+        return;
+      }
 
       extractSurroundingKeyFrames();
 
@@ -599,6 +632,46 @@ public:
     thisPose6D.pitch = transformIn[1];
     thisPose6D.yaw = transformIn[2];
     return thisPose6D;
+  }
+
+  bool findGpsOdomPoseForTime(double targetTime, double maxTimeDiff,
+                              float transformOut[6]) {
+    int bestIndex = -1;
+    double bestTimeDiff = std::numeric_limits<double>::max();
+
+    for (int i = 0; i < static_cast<int>(gpsQueue.size()); ++i) {
+      const double timeDiff =
+          std::abs(stamp2Sec(gpsQueue[i].header.stamp) - targetTime);
+      if (timeDiff < bestTimeDiff) {
+        bestTimeDiff = timeDiff;
+        bestIndex = i;
+      }
+    }
+
+    if (bestIndex < 0 || bestTimeDiff > maxTimeDiff) {
+      return false;
+    }
+
+    const auto &pose = gpsQueue[bestIndex].pose.pose;
+    tf2::Quaternion q(pose.orientation.x, pose.orientation.y,
+                      pose.orientation.z, pose.orientation.w);
+    if (q.length2() < 1e-6) {
+      return false;
+    }
+    q.normalize();
+
+    double roll = 0.0;
+    double pitch = 0.0;
+    double yaw = 0.0;
+    tf2::Matrix3x3(q).getRPY(roll, pitch, yaw);
+
+    transformOut[0] = static_cast<float>(roll);
+    transformOut[1] = static_cast<float>(pitch);
+    transformOut[2] = static_cast<float>(yaw);
+    transformOut[3] = static_cast<float>(pose.position.x);
+    transformOut[4] = static_cast<float>(pose.position.y);
+    transformOut[5] = static_cast<float>(pose.position.z);
+    return true;
   }
 
   void visualizeGlobalMapThread() {
@@ -1016,24 +1089,42 @@ public:
     pubLoopConstraintEdge->publish(markerArray);
   }
 
-  void updateInitialGuess() {
+  bool updateInitialGuess() {
     // save current transformation before any processing
     incrementalOdometryAffineFront = trans2Affine3f(transformTobeMapped);
 
     static Eigen::Affine3f lastImuTransformation;
     // initialization
     if (cloudKeyPoses3D->points.empty()) {
-      transformTobeMapped[0] = cloudInfo.imu_roll_init;
-      transformTobeMapped[1] = cloudInfo.imu_pitch_init;
-      transformTobeMapped[2] = cloudInfo.imu_yaw_init;
+      if (initializePoseFromGpsOdom) {
+        if (!findGpsOdomPoseForTime(timeLaserInfoCur, initialGpsOdomMaxTimeDiff,
+                                    transformTobeMapped)) {
+          RCLCPP_WARN_THROTTLE(
+              get_logger(), *get_clock(), 2000,
+              "Waiting for GPS odometry to initialize first lidar pose on %s",
+              gpsTopic.c_str());
+          return false;
+        }
 
-      if (!useImuHeadingInitialization)
-        transformTobeMapped[2] = 0;
+        RCLCPP_INFO_ONCE(
+            get_logger(),
+            "Initialized first lidar pose from GPS odometry: xyz [%.3f, %.3f, %.3f], rpy [%.3f, %.3f, %.3f]",
+            transformTobeMapped[3], transformTobeMapped[4],
+            transformTobeMapped[5], transformTobeMapped[0],
+            transformTobeMapped[1], transformTobeMapped[2]);
+      } else {
+        transformTobeMapped[0] = cloudInfo.imu_roll_init;
+        transformTobeMapped[1] = cloudInfo.imu_pitch_init;
+        transformTobeMapped[2] = cloudInfo.imu_yaw_init;
+
+        if (!useImuHeadingInitialization)
+          transformTobeMapped[2] = 0;
+      }
 
       lastImuTransformation = pcl::getTransformation(
           0, 0, 0, cloudInfo.imu_roll_init, cloudInfo.imu_pitch_init,
           cloudInfo.imu_yaw_init); // save imu before return;
-      return;
+      return true;
     }
 
     // use imu pre-integration estimation for pose guess
@@ -1062,7 +1153,7 @@ public:
         lastImuTransformation = pcl::getTransformation(
             0, 0, 0, cloudInfo.imu_roll_init, cloudInfo.imu_pitch_init,
             cloudInfo.imu_yaw_init); // save imu before return;
-        return;
+        return true;
       }
     }
 
@@ -1083,8 +1174,9 @@ public:
       lastImuTransformation = pcl::getTransformation(
           0, 0, 0, cloudInfo.imu_roll_init, cloudInfo.imu_pitch_init,
           cloudInfo.imu_yaw_init); // save imu before return;
-      return;
+      return true;
     }
+    return true;
   }
 
   void extractForLoopClosure() {
@@ -1209,6 +1301,66 @@ public:
     downSizeFilterSurf.setInputCloud(laserCloudSurfLast);
     downSizeFilterSurf.filter(*laserCloudSurfLastDS);
     laserCloudSurfLastDSNum = laserCloudSurfLastDS->size();
+  }
+
+  void resetScan2MapMetrics() {
+    scan2MapMetrics = Scan2MapMetrics();
+    scan2MapMetrics.scanCornerDS = laserCloudCornerLastDSNum;
+    scan2MapMetrics.scanSurfDS = laserCloudSurfLastDSNum;
+    scan2MapMetrics.mapCornerDS = laserCloudCornerFromMapDSNum;
+    scan2MapMetrics.mapSurfDS = laserCloudSurfFromMapDSNum;
+    for (int i = 0; i < 6; ++i)
+      scan2MapInitialTransform[i] = transformTobeMapped[i];
+  }
+
+  void updateScan2MapPoseDeltaMetrics() {
+    double dRoll = pcl::rad2deg(transformTobeMapped[0] - scan2MapInitialTransform[0]);
+    double dPitch = pcl::rad2deg(transformTobeMapped[1] - scan2MapInitialTransform[1]);
+    double dYaw = pcl::rad2deg(transformTobeMapped[2] - scan2MapInitialTransform[2]);
+    scan2MapMetrics.poseDeltaRDeg =
+        sqrt(dRoll * dRoll + dPitch * dPitch + dYaw * dYaw);
+
+    double dx = transformTobeMapped[3] - scan2MapInitialTransform[3];
+    double dy = transformTobeMapped[4] - scan2MapInitialTransform[4];
+    double dz = transformTobeMapped[5] - scan2MapInitialTransform[5];
+    scan2MapMetrics.poseDeltaTM = sqrt(dx * dx + dy * dy + dz * dz);
+  }
+
+  void publishScan2MapMetrics() {
+    if (pubScan2MapMetrics->get_subscription_count() == 0)
+      return;
+
+    std_msgs::msg::Float64MultiArray msg;
+    msg.layout.dim.resize(1);
+    msg.layout.dim[0].label =
+        "stamp attempted enough converged iterations degenerate coeff corner_coeff surf_coeff residual_mean_abs residual_rms residual_max_abs delta_r_deg delta_t_cm pose_delta_r_deg pose_delta_t_m eig_min eig_max eig_condition scan_corner_ds scan_surf_ds map_corner_ds map_surf_ds";
+    msg.layout.dim[0].size = 23;
+    msg.layout.dim[0].stride = 23;
+    msg.data = {
+        timeLaserInfoCur,
+        scan2MapMetrics.attempted ? 1.0 : 0.0,
+        scan2MapMetrics.enoughFeatures ? 1.0 : 0.0,
+        scan2MapMetrics.converged ? 1.0 : 0.0,
+        static_cast<double>(scan2MapMetrics.iterations),
+        scan2MapMetrics.degenerate ? 1.0 : 0.0,
+        static_cast<double>(scan2MapMetrics.coeffCount),
+        static_cast<double>(scan2MapMetrics.cornerCoeffCount),
+        static_cast<double>(scan2MapMetrics.surfCoeffCount),
+        scan2MapMetrics.residualMeanAbs,
+        scan2MapMetrics.residualRms,
+        scan2MapMetrics.residualMaxAbs,
+        scan2MapMetrics.deltaRDeg,
+        scan2MapMetrics.deltaTCm,
+        scan2MapMetrics.poseDeltaRDeg,
+        scan2MapMetrics.poseDeltaTM,
+        scan2MapMetrics.eigMin,
+        scan2MapMetrics.eigMax,
+        scan2MapMetrics.eigCondition,
+        static_cast<double>(scan2MapMetrics.scanCornerDS),
+        static_cast<double>(scan2MapMetrics.scanSurfDS),
+        static_cast<double>(scan2MapMetrics.mapCornerDS),
+        static_cast<double>(scan2MapMetrics.mapSurfDS)};
+    pubScan2MapMetrics->publish(msg);
   }
 
   void updatePointAssociateToMap() {
@@ -1413,11 +1565,14 @@ public:
   }
 
   void combineOptimizationCoeffs() {
+    int cornerCoeffCount = 0;
+    int surfCoeffCount = 0;
     // combine corner coeffs
     for (int i = 0; i < laserCloudCornerLastDSNum; ++i) {
       if (laserCloudOriCornerFlag[i] == true) {
         laserCloudOri->push_back(laserCloudOriCornerVec[i]);
         coeffSel->push_back(coeffSelCornerVec[i]);
+        ++cornerCoeffCount;
       }
     }
     // combine surf coeffs
@@ -1425,8 +1580,12 @@ public:
       if (laserCloudOriSurfFlag[i] == true) {
         laserCloudOri->push_back(laserCloudOriSurfVec[i]);
         coeffSel->push_back(coeffSelSurfVec[i]);
+        ++surfCoeffCount;
       }
     }
+    scan2MapMetrics.cornerCoeffCount = cornerCoeffCount;
+    scan2MapMetrics.surfCoeffCount = surfCoeffCount;
+    scan2MapMetrics.coeffCount = cornerCoeffCount + surfCoeffCount;
     // reset flag for next iteration
     std::fill(laserCloudOriCornerFlag.begin(), laserCloudOriCornerFlag.end(),
               false);
@@ -1451,6 +1610,7 @@ public:
     float crz = cos(transformTobeMapped[0]);
 
     int laserCloudSelNum = laserCloudOri->size();
+    scan2MapMetrics.coeffCount = laserCloudSelNum;
     if (laserCloudSelNum < 50) {
       return false;
     }
@@ -1512,6 +1672,19 @@ public:
       matB.at<float>(i, 0) = -coeff.intensity;
     }
 
+    double residualAbsSum = 0.0;
+    double residualSqSum = 0.0;
+    double residualMaxAbs = 0.0;
+    for (int i = 0; i < laserCloudSelNum; ++i) {
+      double residual = std::abs(static_cast<double>(matB.at<float>(i, 0)));
+      residualAbsSum += residual;
+      residualSqSum += residual * residual;
+      residualMaxAbs = std::max(residualMaxAbs, residual);
+    }
+    scan2MapMetrics.residualMeanAbs = residualAbsSum / laserCloudSelNum;
+    scan2MapMetrics.residualRms = sqrt(residualSqSum / laserCloudSelNum);
+    scan2MapMetrics.residualMaxAbs = residualMaxAbs;
+
     cv::transpose(matA, matAt);
     matAtA = matAt * matA;
     matAtB = matAt * matB;
@@ -1526,6 +1699,13 @@ public:
       cv::eigen(matAtA, matE, matV);
       matV.copyTo(matV2);
 
+      scan2MapMetrics.eigMax = matE.at<float>(0, 0);
+      scan2MapMetrics.eigMin = matE.at<float>(0, 5);
+      scan2MapMetrics.eigCondition =
+          scan2MapMetrics.eigMin > 1e-9
+              ? scan2MapMetrics.eigMax / scan2MapMetrics.eigMin
+              : std::numeric_limits<double>::infinity();
+
       isDegenerate = false;
       float eignThre[6] = {100, 100, 100, 100, 100, 100};
       for (int i = 5; i >= 0; i--) {
@@ -1538,6 +1718,7 @@ public:
           break;
         }
       }
+      scan2MapMetrics.degenerate = isDegenerate;
       matP = matV.inv() * matV2;
     }
 
@@ -1560,6 +1741,9 @@ public:
     float deltaT = sqrt(pow(matX.at<float>(3, 0) * 100, 2) +
                         pow(matX.at<float>(4, 0) * 100, 2) +
                         pow(matX.at<float>(5, 0) * 100, 2));
+    scan2MapMetrics.deltaRDeg = deltaR;
+    scan2MapMetrics.deltaTCm = deltaT;
+    scan2MapMetrics.iterations = iterCount + 1;
 
     if (deltaR < 0.05 && deltaT < 0.05) {
       return true; // converged
@@ -1568,11 +1752,17 @@ public:
   }
 
   void scan2MapOptimization() {
-    if (cloudKeyPoses3D->points.empty())
+    resetScan2MapMetrics();
+
+    if (cloudKeyPoses3D->points.empty()) {
+      publishScan2MapMetrics();
       return;
+    }
 
     if (laserCloudCornerLastDSNum > edgeFeatureMinValidNum &&
         laserCloudSurfLastDSNum > surfFeatureMinValidNum) {
+      scan2MapMetrics.attempted = true;
+      scan2MapMetrics.enoughFeatures = true;
       kdtreeCornerFromMap->setInputCloud(laserCloudCornerFromMapDS);
       kdtreeSurfFromMap->setInputCloud(laserCloudSurfFromMapDS);
 
@@ -1585,17 +1775,22 @@ public:
 
         combineOptimizationCoeffs();
 
-        if (LMOptimization(iterCount) == true)
+        if (LMOptimization(iterCount) == true) {
+          scan2MapMetrics.converged = true;
           break;
+        }
       }
 
       transformUpdate();
+      updateScan2MapPoseDeltaMetrics();
     } else {
       RCLCPP_WARN(
           get_logger(),
           "Not enough features! Only %d edge and %d planar features available.",
           laserCloudCornerLastDSNum, laserCloudSurfLastDSNum);
     }
+
+    publishScan2MapMetrics();
   }
 
   void transformUpdate() {
@@ -1669,9 +1864,17 @@ public:
 
   void addOdomFactor() {
     if (cloudKeyPoses3D->points.empty()) {
+      const double degToRad = M_PI / 180.0;
+      const double rollPitchVariance =
+          std::pow(std::max(priorRollPitchStdDeg, 1e-3f) * degToRad, 2);
+      const double yawVariance =
+          std::pow(std::max(priorYawStdDeg, 1e-3f) * degToRad, 2);
+      const double positionVariance =
+          std::pow(std::max(priorPositionStd, 1e-3f), 2);
       noiseModel::Diagonal::shared_ptr priorNoise =
           noiseModel::Diagonal::Variances(
-              (Vector(6) << 1e-2, 1e-2, M_PI * M_PI, 1e8, 1e8, 1e8)
+              (Vector(6) << rollPitchVariance, rollPitchVariance, yawVariance,
+               positionVariance, positionVariance, positionVariance)
                   .finished()); // rad*rad, meter*meter
       gtSAMgraph.add(PriorFactor<Pose3>(0, trans2gtsamPose(transformTobeMapped),
                                         priorNoise));

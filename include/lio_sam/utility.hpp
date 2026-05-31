@@ -97,6 +97,11 @@ public:
     float gpsOdomToLidarRollDeg;
     float gpsOdomToLidarPitchDeg;
     float gpsOdomToLidarYawDeg;
+    bool initializePoseFromGpsOdom;
+    float initialGpsOdomMaxTimeDiff;
+    float priorRollPitchStdDeg;
+    float priorYawStdDeg;
+    float priorPositionStd;
 
     // Save pcd
     bool savePCD;
@@ -221,6 +226,16 @@ public:
         get_parameter("gpsOdomToLidarPitchDeg", gpsOdomToLidarPitchDeg);
         declare_parameter("gpsOdomToLidarYawDeg", 0.0);
         get_parameter("gpsOdomToLidarYawDeg", gpsOdomToLidarYawDeg);
+        declare_parameter("initializePoseFromGpsOdom", false);
+        get_parameter("initializePoseFromGpsOdom", initializePoseFromGpsOdom);
+        declare_parameter("initialGpsOdomMaxTimeDiff", 0.2);
+        get_parameter("initialGpsOdomMaxTimeDiff", initialGpsOdomMaxTimeDiff);
+        declare_parameter("priorRollPitchStdDeg", 5.0);
+        get_parameter("priorRollPitchStdDeg", priorRollPitchStdDeg);
+        declare_parameter("priorYawStdDeg", 180.0);
+        get_parameter("priorYawStdDeg", priorYawStdDeg);
+        declare_parameter("priorPositionStd", 10000.0);
+        get_parameter("priorPositionStd", priorPositionStd);
 
         declare_parameter("savePCD", false);
         get_parameter("savePCD", savePCD);

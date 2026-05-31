@@ -1,10 +1,14 @@
 /**:
   ros__parameters:
-    use_sim_time: true
+    # use_sim_time: true
+    use_sim_time: false
     # Topics
-    pointCloudTopic: "/lio_sam/points"                   # LIO-SAM-compatible bridged point cloud
+    pointCloudTopic: "/lio_sam/points"             
+    # pointCloudTopic: "/cx/lslidar_point_cloud" 
+    # pointCloudTopic: "/points_raw"                  # LIO-SAM-compatible bridged point cloud
     # imuTopic: "/sensing/imu/tamagawa/imu_raw"
-    imuTopic: "/imu_correct"                        # IMU data
+    imuTopic: "/imu_correct"
+    # imuTopic: "/imu/data_raw"                        # hipnuc IMU data
     odomTopic: "odometry/imu"                    # IMU pre-preintegration odometry, same frequency as IMU
     gpsTopic: "/odometry/gps"                    # original LIO-SAM GPS factor input in lioSamOdometryFrame
     gpsOdomOnlyTopic: "/odometry/gps_enu"        # GPS/INS full 6DoF odometry used by gps_odom_only mode
@@ -17,12 +21,19 @@
     lidarFrame: "lidar_link_top"
     baselinkFrame: "base_link"
     odometryFrame: "odom"                        # legacy fallback; effective frame is selected by mappingMode below
-    lioSamOdometryFrame: "odom"
+    lioSamOdometryFrame: "gps_enu"
     gpsOdomOnlyOdometryFrame: "gps_enu"
     mapFrame: "map"
 
+    # lidarFrame: "lidar_link_top"
+    # baselinkFrame: "base_link"
+    # odometryFrame: "odom"                        # legacy fallback; effective frame is selected by mappingMode below
+    # lioSamOdometryFrame: "odom"
+    # gpsOdomOnlyOdometryFrame: "gps_enu"
+    # mapFrame: "map"
+
     # GPS Settings
-    useImuHeadingInitialization: false          # raw IMU orientation is identity in this bag; do not initialize yaw from it
+    useImuHeadingInitialization: true           # /imu_correct carries GNSS/INS ENU heading
     useGpsElevation: true                       # if GPS elevation is bad, set to "false"
     # gpsCovThreshold: 200.0
     # poseCovThreshold: 0.000001
@@ -38,6 +49,11 @@
     gpsOdomToLidarRollDeg: 0.0
     gpsOdomToLidarPitchDeg: 0.0
     gpsOdomToLidarYawDeg: 0.0
+    initializePoseFromGpsOdom: true             # initialize first lidar pose from /odometry/gps
+    initialGpsOdomMaxTimeDiff: 0.2
+    priorRollPitchStdDeg: 3.0
+    priorYawStdDeg: 3.0
+    priorPositionStd: 0.5
 
     # Export settings
     savePCD: true                               # https://github.com/TixiaoShan/LIO-SAM/issues/3
@@ -45,25 +61,28 @@
 
     # Sensor Settings
     sensor: velodyne                              # lidar sensor type, either 'velodyne', 'ouster' or 'livox'
-    N_SCAN: 80                                   # number of lidar channels (RoboSense RSP80 top lidar)
+    # N_SCAN: 80
+    # N_SCAN: 16
+    # Horizon_SCAN: 1875                                   # number of lidar channels (RoboSense RSP80 top lidar)
     Horizon_SCAN: 1800                            # RSP80 top lidar is about 900 columns per scan in this bag
     downsampleRate: 1                            # reduce RSP80 scan rows to keep mapping near real time
     # points. i.e., 16 = 64 / 4, 16 = 16 / 1
-    lidarMinRange: 5.0                           # default: 1.0, minimum lidar range to be used
+    lidarMinRange: 1.0                           # default: 1.0, minimum lidar range to be used
     lidarMaxRange: 200.0                         # keep far sparse points from dominating scan matching
 
     # IMU Settings
-    imuAccNoise: 3.9939570888238808e-03
-    imuGyrNoise: 1.5636343949698187e-03
-    imuAccBiasN: 6.4356659353532566e-05
-    imuGyrBiasN: 3.5640318696367613e-05
+    imuAccNoise: 0.05
+    imuGyrNoise: 0.005
+    imuAccBiasN: 0.001
+    imuGyrBiasN: 0.0001
 
-    imuGravity: 9.80511
+    imuGravity: 9.768
     imuRPYWeight: 0.01
-    useImuOrientation: true                    # 6-axis IMU: ignore message orientation and estimate roll/pitch from accelerometer
+    useImuOrientation: true                   # 6-axis IMU: ignore message orientation and estimate roll/pitch from accelerometer
 
 
     # extrinsicTrans:  [ -1.220,  0.0,  -1.214 ]
+    # extrinsicTrans:  [ 0.0,  0.0,  0.05 ]
     # extrinsicTrans:  [ -5.6632,  0.0,  -1.4111 ]   # 组合导航定位后轴中心 到 LiDAR 的平移向量
     extrinsicTrans:  [-6.8968,  1.202,  0.6773]   # IMU 到 LiDAR 的平移向量
     # extrinsicRot:    [ 0.0,  -1.0,  0.0,         # IMU 到 LiDAR 的旋转外参
@@ -86,23 +105,23 @@
     surfFeatureMinValidNum: 100
 
     # voxel filter paprams
-    odometrySurfLeafSize: 0.4                     # RSP80 point cloud is dense; reduce backend load
-    mappingCornerLeafSize: 0.2                    # default: 0.2 - outdoor, 0.1 - indoor
-    mappingSurfLeafSize: 0.4                      # default: 0.4 - outdoor, 0.2 - indoor
+    odometrySurfLeafSize: 0.2                     # RSP80 point cloud is dense; reduce backend load
+    mappingCornerLeafSize: 0.1                    # default: 0.2 - outdoor, 0.1 - indoor
+    mappingSurfLeafSize: 0.2                      # default: 0.4 - outdoor, 0.2 - indoor
 
     # robot motion constraint (in case you are using a 2D robot)
-    z_tollerance: 1000.0                          # meters
+    z_tollerance: 100.0                          # meters
     # rotation_tollerance: 1000.0                   # radians
     rotation_tollerance: 0.2                  # radians
 
     # CPU Params
-    numberOfCores: 8                              # number of cores for mapping optimization
-    mappingProcessInterval: 0.2                  # seconds, regulate mapping frequency
+    numberOfCores: 12                              # number of cores for mapping optimization
+    mappingProcessInterval: 0.1                  # seconds, regulate mapping frequency
 
     # Surrounding map
-    surroundingkeyframeAddingDistThreshold: 1.0   # meters, regulate keyframe adding threshold
-    surroundingkeyframeAddingAngleThreshold: 0.2  # radians, regulate keyframe adding threshold
-    surroundingKeyframeDensity: 2.0               # meters, downsample surrounding keyframe poses   
+    surroundingkeyframeAddingDistThreshold: 0.2   # meters, regulate keyframe adding threshold
+    surroundingkeyframeAddingAngleThreshold: 0.1  # radians, regulate keyframe adding threshold
+    surroundingKeyframeDensity: 0.5               # meters, downsample surrounding keyframe poses   
     surroundingKeyframeSearchRadius: 30.0         # meters, within n meters scan-to-map optimization
     # (when loop closure disabled)
 

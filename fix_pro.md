@@ -2,6 +2,16 @@
 1. 将gps定位点修改至lidar坐标原点（之前为后轴中心，补偿杆臂）
 2. 将imutopic修改为imu_correct,之前使用的/sensing/imu/tamagawa/imu_raw为6轴imu只有加速度和角速度，缺少姿态信息，imu_correct的加速度和角速度信息为/sensing/gnss/jzxyuartrawimu获取，，姿态信息由/sensing/gnss/jzxyuartinspva中的姿态信息获取，需要经过坐标变换得到（jzxyuartrawimu和jzxyuartinspva为x右y前z上，imu_correct坐标系为x前y左z上）
 
+/imu_correct的角速度（弧度制）来自/sensing/gnss/jzxyuartrawimu（角度制）
+/imu_correct和/sensing/gnss/jzxyuartrawimu和/sensing/imu/tamagawa/imu_raw的角速度/加速度完全一样（除了单位需要转换一下）
+/sensing/gnss/jzxyuartinspva中有加速度/角速度/姿态信息
+/sensing/gnss/jzxyuartinspva中的角速度和/sensing/gnss/jzxyuartrawimu中的角速度并不相等，相位相差几个毫秒，大小近似相等，说明/sensing/gnss/jzxyuartinspva中的角速度和加速度是有滤波处理的。
+/sensing/gnss/jzxyuartinspva中的yaw角是和正北方的夹角，顺时针为正
+/sensing/gnss/jzxyuartinspva中的roll角是绕x轴旋转的角，但是/sensing/gnss/jzxyuartinspva中为x右y前z上，所以这里的roll角等于车辆坐标系x前y左z上的-pitch角，现场观测车辆加速时，车辆抬头，roll角为正
+/sensing/gnss/jzxyuartinspva中的pitch角是绕y轴旋转的角，但是/sensing/gnss/jzxyuartinspva中为x右y前z上，所以这里的pitch角等于车辆坐标系x前y左z上的roll角。
+
+
+
 
 ```bash
 # 启动lio-sam
